@@ -129,13 +129,14 @@ wire [31:0] diff_out = {diff_out_i, diff_out_q};
 assign o_data = wr_bfpart ? sum_out : delay_out_p3;
 
 // --- 6. 同步信号输出 ---
-wire      first_bfly_cycle = started && (cnt == (1 << LGSPAN));
+// stage-local sync token, period = 2^(LGSPAN+1) valid cycles
+wire      stage_sync_token = started && (cnt == (1 << LGSPAN));
 reg [2:0] sync_pipe;
 always @(posedge i_clk) begin
     if (i_reset) begin
         sync_pipe <= 3'b000;
     end else if (i_ce) begin
-        sync_pipe <= {sync_pipe[1:0], first_bfly_cycle};
+        sync_pipe <= {sync_pipe[1:0], stage_sync_token};
     end
 end
 assign o_sync = sync_pipe[2];

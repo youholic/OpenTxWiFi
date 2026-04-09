@@ -5,8 +5,8 @@ module ifft64_sdf
 	input  wire i_reset, 
 	input  wire i_ce,
 	input  wire [31:0] i_data,  
-	output reg  o_sync = 0,
-	output reg  [31:0] o_data
+	output wire o_sync,
+	output wire [31:0] o_data
 );
 
 wire sync_64;
@@ -60,23 +60,13 @@ ifft_stage_2 stage_2(
 wire sync_br;
 wire [31:0] data_br;
 ifft_bitreverse	stage_1(
-	.i_clk(i_clk), .i_reset(i_reset), .i_ce(br_ce), 
+	.i_clk(i_clk), .i_reset(i_reset), .i_ce(i_ce), 
 	.i_sync(sync_2),  .i_data(data_2), 
-	.o_sync(sync_br), .o_data(data_br), 
+	.o_sync(sync_br), .o_data(data_br)
 );
 
-reg br_ce_reg;
-assign br_ce = i_ce && (br_ce_reg || sync_2);
-always @(posedge i_clk) begin
-	if(i_reset) begin
-		br_ce_reg <= 0;
-	end else begin
-		if(i_ce && sync_2) begin
-			br_ce_reg <= 1;
-		end
-	end
-end
-
+//assign o_sync = sync_br;
+//assign o_data = data_br;
 always @(posedge i_clk) begin
 	if(i_reset) begin
 		o_sync <= 0;

@@ -89,13 +89,13 @@ wire signed [31:0] diff_out = cnt_p1[0] ? diff_coe_1 : diff_coe_0;
 assign o_data = wr_bfpart ? sum_out : delay_out_p1;
 
 // --- 6. 同步信号输出 ---
-wire first_bfly_cycle = started && (cnt == (1 << LGSPAN));
+wire stage_sync_token = started && (cnt == (1 << LGSPAN));
 reg  sync_pipe;
 always @(posedge i_clk) begin
     if (i_reset) begin
         sync_pipe <= 1'b0;
     end else if (i_ce) begin
-        sync_pipe <= first_bfly_cycle;
+        sync_pipe <= stage_sync_token;
     end
 end
 assign o_sync = sync_pipe;
