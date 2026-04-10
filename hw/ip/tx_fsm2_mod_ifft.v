@@ -20,7 +20,6 @@ module tx_fsm2_mod_ifft (
     input   wire        cp_iready,
     output  wire        cp_ivalid,
     output  wire [31:0] pkt_cp_idata
-
 );
 
 //////////////////////////////////////////////////////////////////////////

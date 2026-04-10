@@ -4,11 +4,11 @@ module tx_fsm1_bb_gen (
     input  wire        clk,
     input  wire        arest,
 
-    input  wire        tx_start,
+    input  wire        phy_tx_start,
     input  wire [3:0]  mcs,
     input  wire [6:0]  data_scram_seed,
     input  wire [63:0] bram_din,
-    output reg  [9:0]  bram_addr,
+    output reg  [8:0]  bram_addr,
 
     input  wire        enc_iready,
     output wire        enc_ivalid,
@@ -57,7 +57,7 @@ always @(*) begin
     FSM1_next_state = FSM1_curr_state; 
     case (FSM1_curr_state)
         IDLE: begin
-            if (tx_start) FSM1_next_state = L_SIG;
+            if (phy_tx_start) FSM1_next_state = L_SIG;
             else          FSM1_next_state = IDLE;
         end
         L_SIG: begin
@@ -112,7 +112,7 @@ always @(posedge clk) begin
     else if(enc_iready) begin
         case (FSM1_curr_state)
             IDLE: begin
-                if (tx_start) begin
+                if (phy_tx_start) begin
                     plcp_bit_cnt    <= 5'd0;
                     service_bit_cnt <= 4'd0;
                     crc_bit_cnt     <= 5'd0; 
