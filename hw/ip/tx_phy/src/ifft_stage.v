@@ -1,3 +1,14 @@
+﻿// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026  youholic
+//
+// Project:     OpenTxWiFi - IEEE 802.11a TX-only PHY for Zynq 7010
+// Module:      ifft_stage
+// Description: Generic Radix-2 DIF SDF butterfly stage (P=3 pipeline,
+//              DSP MREG). Twiddle coefficients from COEFFILE hex memory.
+// Reference:   openwifi / Gisselquist ZipCPU FFT
+
+`timescale 1ns / 1ps
+
 module ifft_stage #(
     parameter LGSPAN   = 5,
     parameter COEFFILE = "icmem_64.mem"
@@ -14,7 +25,7 @@ module ifft_stage #(
 parameter IWIDTH = 16;
 parameter CWIDTH = 20;
 
-// --- 1. 同步与计数器生成 ---
+// --- 1. Startup sync latch ---
 reg i_sync_reg;
 always @(posedge i_clk) begin
     if(i_reset) i_sync_reg <= 1'b0;
@@ -28,7 +39,7 @@ always @(posedge i_clk) begin
     else if (i_ce && started) cnt <= cnt + 1;
 end
 
-// --- 2. 基于 P=3 流水线的时序对齐 ---
+// --- 2. Pipeline delay registers for P=3 pipeline stages ---
 reg [LGSPAN:0] cnt_p1, cnt_p2, cnt_p3;
 reg [31:0]     in_p1,  in_p2,  in_p3;
 always @(posedge i_clk) begin
@@ -38,97 +49,96 @@ always @(posedge i_clk) begin
     end
 end
 
-wire [LGSPAN-1:0] addr_r = cnt[LGSPAN-1:0];       // 读地址 (t)
-wire [LGSPAN-1:0] addr_w = cnt_p3[LGSPAN-1:0];    // 写地址 (t-3)
-wire              wr_bfpart = cnt_p3[LGSPAN];     // 写操作是否处于后半区
+wire [LGSPAN-1:0] addr_r = cnt[LGSPAN-1:0];       // Read address (at time t)
+wire [LGSPAN-1:0] addr_w = cnt_p3[LGSPAN-1:0];    // Write address (at time t-3)
+wire              wr_bfpart = cnt_p3[LGSPAN];      // Write phase: butterfly upper half
 
-// --- 3. BRAM 例化 (Simple Dual Port) ---
+// --- 3. Delay-line RAM (Simple Dual Port) ---
 reg  [31:0]           delay_line [0:(1<<LGSPAN)-1];
 reg  [(2*CWIDTH-1):0] cmem       [0:(1<<LGSPAN)-1];
-initial $readmemh(COEFFILE, cmem);
-    // 组合逻辑直接读出 上支路 和 对应的旋转因子
+initial (COEFFILE, cmem);
+    // Combinational read; pipeline registers align with butterfly timing
 reg  [31:0]           delay_out_p1, delay_out_p2, delay_out_p3;
 wire [31:0]           delay_out = delay_line[addr_r];
 wire [(2*CWIDTH-1):0] coef_comb = cmem[addr_r];
 
 always @(posedge i_clk) begin
     if (i_ce) begin
-        // --- RAM 读取值的移位备份 (为了能在 t+3 时将其输出) ---
+        // --- Pipeline RAM read value by 3 cycles (ready at time t+3) ---
         delay_out_p1 <= delay_out;
         delay_out_p2 <= delay_out_p1;
         delay_out_p3 <= delay_out_p2;
 
-        // --- RAM 写入 (执行 t-3 的写入) ---
-        // 只有当启动后才允许写入（此时 cnt_p3 才有效）
+        // --- RAM write (executes the write scheduled at t-3) ---
+        // Only write when started so that cnt_p3 is valid
         if (started) begin
             if (wr_bfpart)
-                delay_line[addr_w] <= diff_out;   // 后半区：写回算好的旋转乘积
+                delay_line[addr_w] <= diff_out;   // Upper half: store twiddle-rotated diff
             else
-                delay_line[addr_w] <= in_p3;      // 前半区：写入延迟了 3 拍的输入数据
+                delay_line[addr_w] <= in_p3;      // Lower half: delay input by 3 cycles
         end
     end
 end
 
-// --- 4. DSP 乘加流水线计算 (P=3) ---
-// -------- Stage 1: 加减法 (从 delay_out 和 i_data 到 sum/diff) --------
+// --- 4. DSP butterfly compute pipeline (P=3) ---
+// -------- Stage 1: Adder tree (compute sum/diff from delay_out and i_data) --------
 reg signed [IWIDTH:0] sum_q, sum_i, diff_q, diff_i;
 reg [CWIDTH-1:0] coef_i, coef_q;
 
 always @(posedge i_clk) begin
     if (i_ce) begin
-        // 这里 delay_out 和 i_data 对齐
-        sum_q  <= $signed(delay_out[15:0])  + $signed(i_data[15:0]);
-        sum_i  <= $signed(delay_out[31:16]) + $signed(i_data[31:16]);
-        diff_q <= $signed(delay_out[15:0])  - $signed(i_data[15:0]);
-        diff_i <= $signed(delay_out[31:16]) - $signed(i_data[31:16]);
+        // Latch delay_out and i_data as sum/diff
+        sum_q  <= (delay_out[15:0])  + (i_data[15:0]);
+        sum_i  <= (delay_out[31:16]) + (i_data[31:16]);
+        diff_q <= (delay_out[15:0])  - (i_data[15:0]);
+        diff_i <= (delay_out[31:16]) - (i_data[31:16]);
         coef_i <= coef_comb[2*CWIDTH-1 : CWIDTH];
         coef_q <= coef_comb[CWIDTH-1 : 0];
     end
 end
 
-// -------- Stage 2: 乘法打拍开启 MREG --------
+// -------- Stage 2: Complex multiply targeting MREG --------
 reg signed [IWIDTH+CWIDTH:0] prod_qq, prod_ii, prod_qi, prod_iq;
-reg [CWIDTH+IWIDTH:0] sum_i_ext, sum_q_ext; // 和支路也要同步等一拍
-
+reg [CWIDTH+IWIDTH:0] sum_i_ext, sum_q_ext; // Sum path also needs one pipeline stage
 always @(posedge i_clk) begin
     if (i_ce) begin
-        prod_qq <= diff_q * $signed(coef_q);
-        prod_ii <= diff_i * $signed(coef_i);
-        prod_qi <= diff_q * $signed(coef_i);
-        prod_iq <= diff_i * $signed(coef_q);
+        prod_qq <= diff_q * (coef_q);
+        prod_ii <= diff_i * (coef_i);
+        prod_qi <= diff_q * (coef_i);
+        prod_iq <= diff_i * (coef_q);
         
         sum_i_ext <= { {2{sum_i[IWIDTH]}}, sum_i, {(CWIDTH-2){1'b0}} };
         sum_q_ext <= { {2{sum_q[IWIDTH]}}, sum_q, {(CWIDTH-2){1'b0}} };
     end
 end
-// 标准复乘只需要 38 位的中间级
-wire signed [IWIDTH+CWIDTH+1:0] mpy_i = prod_ii - prod_qq; // 位宽 38 位 [37:0]
+// Only 38 bits of intermediate product are meaningful
+wire signed [IWIDTH+CWIDTH+1:0] mpy_i = prod_ii - prod_qq; // 38-bit result [37:0]
 wire signed [IWIDTH+CWIDTH+1:0] mpy_q = prod_qi + prod_iq;
 
-// -------- Stage 3: 乘加结果交由 convround --------
+// -------- Stage 3: Post-multiply convround --------
 wire [15:0] sum_out_q, sum_out_i;
 wire [15:0] diff_out_q, diff_out_i;
 
-// cv_l* (左分支): 传入 37 位，SHIFT=2，截取范围 (37-1-2) = 34，到 (34-16+1) = 19
+// cv_l* (sum path): input is 37-bit, SHIFT=2, MSB of output = (37-1-2)=34, width=16 => trim [34:19]
 convround #(CWIDTH+IWIDTH+1, 16, 2) cv_li(i_clk, i_ce, sum_i_ext, sum_out_i);
 convround #(CWIDTH+IWIDTH+1, 16, 2) cv_lq(i_clk, i_ce, sum_q_ext, sum_out_q);
 
-// cv_r* (右分支): mpy_i/q 是 38 位。为了截去同样范围的底端 19 位（也就是切出 [34:19]），
-// 用法公式是： MSB = 位宽 - 1 - SHIFT => 34 = 38 - 1 - SHIFT，算出来 SHIFT=3。
-// （OpenWifi 的乘积是 39 位，所以它的 SHIFT=4，实际上切出的段一致）
+// cv_r* (diff/multiply path): mpy_i/q are 38-bit; to match dynamic range, drop lower 19 bits => [34:19]
+// MSB = bit_width - 1 - SHIFT => 34 = 38 - 1 - SHIFT, so SHIFT=3
+// Note: OpenWifi reference uses 39-bit multiplier with SHIFT=4, which is equivalent
 convround #(CWIDTH+IWIDTH+2, 16, 3) cv_ri(i_clk, i_ce, mpy_i, diff_out_i);
 convround #(CWIDTH+IWIDTH+2, 16, 3) cv_rq(i_clk, i_ce, mpy_q, diff_out_q);
 
 wire [31:0] sum_out  = {sum_out_i,  sum_out_q};
 wire [31:0] diff_out = {diff_out_i, diff_out_q};
 
-// --- 5. 组合输出 ---
-// 在 t+3 拍：
-// - 如果处于后半区，输出刚才算好的 sum_out 
-// - 如果处于前半区，输出从 RAM 中读出并等待了 P 拍的上一帧 diff_out（也就是 delay_out_p3）
+// --- 5. Output mux ---
+// At time t+3:
+//  - Upper half (wr_bfpart=1): output sum_out
+//  - Lower half (wr_bfpart=0): output the value read from RAM P cycles ago (delay_out_p3)
 assign o_data = wr_bfpart ? sum_out : delay_out_p3;
 
-// --- 6. 同步信号输出 ---
+// --- 6. Sync signal ---
 // stage-local sync token, period = 2^(LGSPAN+1) valid cycles
 wire      stage_sync_token = started && (cnt == (1 << LGSPAN));
 reg [2:0] sync_pipe;

@@ -1,9 +1,12 @@
+﻿// SPDX-License-Identifier: AGPL-3.0-or-later
+// Modified for OpenTxWiFi project by youholic, 2026-04
 /*
  * ram_simo - single input multiple output (simo) ram
  *
  * Michael Tetemke Mehari mehari.michael@gmail.com
  */
 
+`timescale 1ns / 1ps
 
 module ram_simo #(DEPTH=64)
 (

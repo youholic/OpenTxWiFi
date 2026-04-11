@@ -1,8 +1,12 @@
+﻿// SPDX-License-Identifier: AGPL-3.0-or-later
+// Modified for OpenTxWiFi project by youholic, 2026-04
 /*
  * punc_interlv_lut - TODO
  *
  * Michael Tetemke Mehari michael.mehari@ugent.be
  */
+
+`timescale 1ns / 1ps
 
 module punc_interlv_lut
 (

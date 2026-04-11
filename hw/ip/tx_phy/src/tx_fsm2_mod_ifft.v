@@ -1,3 +1,17 @@
+﻿// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026  youholic
+//
+// Project:     OpenTxWiFi - IEEE 802.11a TX-only PHY for Zynq 7010
+// Module:      tx_fsm2_mod_ifft
+// Description: FSM2 modulation and IFFT stage. Performs puncturing,
+//              interleaving (via punc_interlv_lut), constellation mapping
+//              (BPSK/QPSK/16-QAM/64-QAM via modulation), inserts pilots/DC/
+//              guard subcarriers, and drives the 64-point SDF IFFT
+//              (ifft_sdf_64). Outputs OFDM symbols and CP samples to FSM3
+//              via separate PKT and CP FIFOs with backpressure.
+// Reference:   openwifi project (https://github.com/open-sdr/openwifi)
+//              IEEE Std 802.11-2020, Section 17 (OFDM PHY)
+
 `timescale 1ns / 1ps
 
 module tx_fsm2_mod_ifft (
@@ -23,7 +37,7 @@ module tx_fsm2_mod_ifft (
 );
 
 //////////////////////////////////////////////////////////////////////////
-// FSM2: 打孔交织，星座映射与IFFT变换
+// FSM2: Puncturing, interleaving, modulation, IFFT
 //////////////////////////////////////////////////////////////////////////
 localparam PUNC_INTERLV   = 0;
 localparam PILOT_DC_SB    = 1;
@@ -32,11 +46,11 @@ localparam RESET          = 3;
 
 reg  [1:0] FSM2_curr_state;
 reg  [1:0] FSM2_next_state;
-reg  [7:0] N_DBPS; // 每个OFDM符号承载的数据比特数
-reg  [2:0] N_BPSC; // 每个子载波承载的编码比特数
-wire [7:0] dbps_size = ofdm_cnt > 0 ? N_DBPS : 24;        // 一个OFDM符号的数据比特数
-wire ofdm_puc_done = (dbps_cnt == dbps_size - 1);         // 一个OFDM符号打孔完成
-wire dbps_puc_done = (enc_pos == 1) || (|punc_info == 1); // 一个数据比特完成打孔
+reg  [7:0] N_DBPS; // Number of data bits per OFDM symbol
+reg  [2:0] N_BPSC; // Number of coded bits per subcarrier
+wire [7:0] dbps_size = ofdm_cnt > 0 ? N_DBPS : 24;        // Data bits per OFDM symbol
+wire ofdm_puc_done = (dbps_cnt == dbps_size - 1);         // One full OFDM symbol worth of bits collected
+wire dbps_puc_done = (enc_pos == 1) || (|punc_info == 1); // One bit-pair processing done
 
 always @(*) begin
     case(mcs)
@@ -51,7 +65,7 @@ always @(*) begin
         default: begin  N_BPSC = 1;  N_DBPS = 24;   end  //  6 Mbps
     endcase
 end
-// 状态转移
+// State transition (clocked)
 always @(posedge clk) begin
     if (arest)
         FSM2_curr_state <= PUNC_INTERLV;
@@ -81,11 +95,11 @@ always @(*) begin
     endcase
 end
 
-// FSM2 计数寄存器
+// FSM2 OFDM counters
 reg  [10:0] ofdm_cnt;
 reg  [7:0]  dbps_cnt;
 reg  [5:0]  iq_cnt;
-// FSM2 输出寄存器
+// FSM2 control registers
 reg  enc_olast_reg;
 reg  enc_pos;
 reg  ifft_ce;
@@ -112,10 +126,10 @@ always @(posedge clk) begin
                     enc_olast_reg <= 1;
                 end
                 if(pkt_space > 63 && cp_space > 15 && enc_ovalid == 1) begin
-                    // 未打孔时，编码位置自动翻转
+                    // When punct bit is a zero, toggle enc_pos
                     if(|punc_info == 0)
                         enc_pos <= ~enc_pos;
-                    // 编码比特在第二位或编码比特被打孔    
+                    // Advance dbps_cnt at second-position bit
                     if(dbps_puc_done) begin
                         if(ofdm_puc_done) begin
                             dbps_cnt <= 0;
@@ -139,12 +153,13 @@ always @(posedge clk) begin
                 end
                 pilot_scram_state <= {pilot_scram_state[5:0], (pilot_scram_state[3] ^ pilot_scram_state[6])};
                 iq_cnt <= 0;
-                ifft_ce <= 1;
+                ifft_ce  <= 1;
             end
             MOD_IFFT_INPUT:begin
                 if(iq_cnt < 63) begin
                     iq_cnt <= iq_cnt + 1;
-                    // ram中前24组是负子载波，后24组是正子载波
+                    // Subcarrier index mapping: negative freqs [1..26] then positive [1..26]
+                    // ram: first 24 are negative freqs, next 24 are positive freqs
                     if(iq_cnt < 6)
                         mod_addr <= iq_cnt[5:0] + 24;
                     else if(iq_cnt < 20)
@@ -158,7 +173,7 @@ always @(posedge clk) begin
                     else if(iq_cnt < 63)
                         mod_addr <= iq_cnt[5:0] - 39;
                 end else begin
-                    ifft_ce <= 0;
+                    ifft_ce  <= 0;
                     ofdm_cnt <= ofdm_cnt + 1;
                 end
             end
@@ -175,14 +190,14 @@ always @(posedge clk) begin
 end
 
 //////////////////////////////////////////////////////////////////////////
-// FIFO：对 编码 -> 打孔 路径进行解耦与反压
+// FIFO backpressure: FSM2 -> encoder (enc_oready)
 //////////////////////////////////////////////////////////////////////////
 assign enc_oready = (FSM2_curr_state == PUNC_INTERLV && enc_ovalid == 1 && dbps_puc_done && pkt_space > 63 && cp_space > 15);
 
 //////////////////////////////////////////////////////////////////////////
-// 打孔交织 puncturing & interleaving
+// Puncturing & Interleaving LUT
 //////////////////////////////////////////////////////////////////////////
-// 打孔 & 交织索引查找表
+// Puncturing & interleaving index lookup
 wire [1:0]  punc_info;
 wire [17:0] interlv_addrs;
 punc_interlv_lut punc_interlv_lut(
@@ -191,7 +206,7 @@ punc_interlv_lut punc_interlv_lut(
     .idx_o(interlv_addrs),
     .punc_o(punc_info)
 );
-//打孔 & 交织缓存
+// Puncturing & interleaving bit RAM
 wire       bits_ram_en;
 wire       punc_bit;
 wire [8:0] bits_ram_waddr;
@@ -209,7 +224,7 @@ assign bits_ram_en = (FSM2_curr_state == PUNC_INTERLV);
 assign punc_bit = enc_pos == 1 ? enc_odata[0] : (punc_info[0] == 0 ? enc_odata[1] : enc_odata[0]);
 
 //////////////////////////////////////////////////////////////////////////
-// 星座映射 BPSK, QPSK, 16-QAM and 64-QAM
+// Modulation: BPSK, QPSK, 16-QAM and 64-QAM
 //////////////////////////////////////////////////////////////////////////
 wire [31:0] mod_IQ;
 modulation modulation(
@@ -219,7 +234,7 @@ modulation modulation(
 );
 
 //////////////////////////////////////////////////////////////////////////
-// 导频，DC，NULL插入 子载波拼接
+// IFFT input: pilots, DC, guard subcarriers, and data subcarriers
 //////////////////////////////////////////////////////////////////////////
 wire pilot_gain = pilot_scram_state[6] ^ pilot_scram_state[3] ^ 0;
 wire [31:0] DC_SB_IQ = {16'h0000, 16'h0000};
@@ -244,11 +259,11 @@ always @* begin
 end
 
 //////////////////////////////////////////////////////////////////////////
-// 64点IFFT
+// 64-point IFFT
 //////////////////////////////////////////////////////////////////////////
 wire        ifft_o_sync;
 wire [31:0] ifft_o_data;
-ifft64_sdf ifft64(
+ifft_sdf_64 ifft64(
     .i_clk(clk), 
     .i_reset(arest),
     .i_ce(ifft_ce),
@@ -258,15 +273,15 @@ ifft64_sdf ifft64(
 );
 
 //////////////////////////////////////////////////////////////////////////
-// IFFT 输出计数与 Last 信号延迟追踪
+// IFFT output: track last-symbol index via o_sync counter
 //////////////////////////////////////////////////////////////////////////
 reg        ifft_status;
 reg        ifft_ce_reg;
 reg [31:0] ifft_o_data_reg;
-reg [5:0]  ifft_o_iq_cnt;        // 当前输出符号内的样点计数 (0-63)
-reg [10:0] ifft_o_sync_cnt;      // 吐出的 OFDM 符号计数
-reg [10:0] last_sym_idx;         // 记下哪个符号是最后一个
-reg        last_sym_captured;    // 是否已经捕获到了最后一个符号的号牌
+reg [5:0]  ifft_o_iq_cnt;        // IQ sample index within current symbol (0-63)
+reg [10:0] ifft_o_sync_cnt;      // Counts rising edges of o_sync (OFDM symbol counter)
+reg [10:0] last_sym_idx;         // Index of the last OFDM symbol
+reg        last_sym_captured;    // Flag: last symbol index has been captured
 
 always @(posedge clk) begin
     if (arest) begin
@@ -279,19 +294,19 @@ always @(posedge clk) begin
         ifft_o_data_reg <= ifft_o_data;
         ifft_ce_reg <= ifft_ce;
         
-        // 当得知是最后一个符号时，将当前的符号号牌记录下来
+        // When enc_olast is seen, record current OFDM symbol index as the last
         if (enc_olast_reg && !last_sym_captured) begin
             last_sym_idx <= ofdm_cnt;
             last_sym_captured <= 1;
         end
 
-        // 输出端追踪
+        // Detect first o_sync pulse to start output tracking
         if (ifft_o_sync) begin
             ifft_status <= 1;
             ifft_o_sync_cnt <= ifft_o_sync_cnt + 1;
         end
 
-        // 符号内样点计数 (0-63)
+        // Advance IQ sample counter within current symbol (0-63)
         if (ifft_status && ifft_ce) begin
             ifft_o_iq_cnt <= ifft_o_iq_cnt + 1;
         end
@@ -302,15 +317,15 @@ end
 // PKT_FIFO
 //////////////////////////////////////////////////////////////////////////
 assign pkt_cp_idata  = ifft_o_data_reg;
-// PKT FIFO：存储整个 64 样点的 OFDM 符号
+// PKT FIFO: stores all 64 IQ samples of each OFDM symbol
 assign pkt_ivalid = ifft_ce_reg && ifft_status; 
-// 核心解耦：当吐出的符号号牌追上了最后标记的号牌，且刚好是 63 样点时，声明结束
+// Assert pkt_ilast when the last sample (index 63) of the last OFDM symbol is written
 assign pkt_ilast  = (ifft_o_sync_cnt - 1 == last_sym_idx) && (ifft_o_iq_cnt == 63) && pkt_ivalid; 
 
 //////////////////////////////////////////////////////////////////////////
 // CP_FIFO
 //////////////////////////////////////////////////////////////////////////
-// CP FIFO：仅截取 OFDM 符号末尾的 16 个样点 (48-63)
+// CP FIFO: captures the last 16 samples of each OFDM symbol (indices 48-63)
 assign cp_ivalid  = ifft_ce_reg && ifft_status && (ifft_o_iq_cnt >= 48);
 
 endmodule

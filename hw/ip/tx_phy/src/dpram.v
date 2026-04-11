@@ -1,3 +1,4 @@
+﻿// Modified for OpenTxWiFi project by youholic, 2026-04
 // Original: https://github.com/KennethWilke/sv-dpram/blob/master/dpram.sv
 // Modified to Verilog by xianjun.jiao@imec.be; putaoshu@msn.com
 // License: https://github.com/KennethWilke/sv-dpram/blob/master/LICENSE
@@ -17,7 +18,7 @@
 
 // Dual-ported parameterized RAM module
 
-`timescale 1ns/1ns
+`timescale 1ns / 1ps
 
 module dpram
 #(parameter DATA_WIDTH = 8,

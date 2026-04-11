@@ -1,10 +1,13 @@
+﻿// SPDX-License-Identifier: AGPL-3.0-or-later
+// Modified for OpenTxWiFi project by youholic, 2026-04
 /*
  * Legacy long_preamble_rom - TODO
  *
  * Michael Tetemke Mehari michael.mehari@ugent.be
  * Xianjun Jiao xianjun.jiao@imec.be putaoshu@msn.com
  */
-`include "openofdm_tx_pre_def.v"
+
+`timescale 1ns / 1ps
 
 module l_ltf_rom
 (

@@ -1,3 +1,4 @@
+﻿// Modified for OpenTxWiFi project by youholic, 2026-04
 ////////////////////////////////////////////////////////////////////////////////
 //
 // Filename: 	convround.v
@@ -45,6 +46,9 @@
 //
 //`default_nettype	none
 //
+
+`timescale 1ns / 1ps
+
 module	convround(i_clk, i_ce, i_val, o_val);
 	parameter	IWID=16, OWID=8, SHIFT=0;
 	input	wire				i_clk, i_ce;

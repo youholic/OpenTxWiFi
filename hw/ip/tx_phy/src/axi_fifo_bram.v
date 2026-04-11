@@ -1,14 +1,13 @@
+﻿// Modified for OpenTxWiFi project by youholic, 2026-04
 //
 // Copyright 2012-2014 Ettus Research LLC
 // Copyright 2018 Ettus Research, a National Instruments Company
 //
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-
-
-
 // Block RAM AXI fifo
 
+`timescale 1ns / 1ps
 
 module axi_fifo_bram
   #(parameter WIDTH=32, SIZE=9)

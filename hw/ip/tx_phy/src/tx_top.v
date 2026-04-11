@@ -1,8 +1,18 @@
+﻿// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026  youholic
+//
+// Project:     OpenTxWiFi - IEEE 802.11a TX-only PHY for Zynq 7010
+// Module:      tx_top
+// Description: Top-level TX PHY wrapper. Instantiates FSM1/2/3 and three
+//              AXI-Stream FIFOs (enc, pkt, cp) for inter-stage decoupling.
+// Reference:   openwifi project (https://github.com/open-sdr/openwifi)
+//              IEEE Std 802.11-2020, Section 17 (OFDM PHY)
+
 `timescale 1ns / 1ps
 
 module tx_top (
     input  wire        clk,
-    input  wire        arest,
+    input  wire        phy_tx_arest,
 
     input  wire        phy_tx_start,
     output wire        phy_tx_done,
@@ -46,12 +56,15 @@ wire cp_oready;
 wire [7:0] pkt_space;
 wire [5:0] cp_space;
 
+wire arest;
+assign arest = phy_tx_arest | phy_tx_done;
+
 //fsm1
 tx_fsm1_bb_gen fsm1(
     .clk(clk),
     .arest(arest),
 
-    .tx_start(phy_tx_start),
+    .phy_tx_start(phy_tx_start),
     .mcs(mcs),
     .data_scram_seed(data_scram_seed),
     .bram_din(bram_din),
@@ -64,7 +77,7 @@ tx_fsm1_bb_gen fsm1(
 );
 
 //fsm2
-tx_fsm1_bb_gen fsm2(
+tx_fsm2_mod_ifft fsm2(
     .clk(clk),
     .arest(arest),
 

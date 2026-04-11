@@ -1,9 +1,13 @@
+﻿// SPDX-License-Identifier: AGPL-3.0-or-later
+// Modified for OpenTxWiFi project by youholic, 2026-04
 /*
  * modulation - TODO
  *
  * Michael Tetemke Mehari michael.mehari@ugent.be
  * Xianjun Jiao xianjun.jiao@imec.be putaoshu@msn.com
  */
+
+`timescale 1ns / 1ps
 
 module modulation
 (

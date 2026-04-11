@@ -1,12 +1,23 @@
+﻿// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026  youholic
+//
+// Project:     OpenTxWiFi - IEEE 802.11a TX-only PHY for Zynq 7010
+// Module:      ifft_sdf_64
+// Description: 64-point Radix-2 DIF SDF IFFT top. Chains ifft_stage_4,
+//              two ifft_stage (LGSPAN=4,3), ifft_stage_2, and
+//              ifft_bitreverse with convround between stages.
+// Reference:   openwifi / Gisselquist ZipCPU FFT
 
-module ifft64_sdf
+`timescale 1ns / 1ps
+
+module ifft_sdf_64
 (
 	input  wire i_clk, 
 	input  wire i_reset, 
 	input  wire i_ce,
 	input  wire [31:0] i_data,  
-	output wire o_sync,
-	output wire [31:0] o_data
+	output reg  o_sync,
+	output reg  [31:0] o_data
 );
 
 wire sync_64;

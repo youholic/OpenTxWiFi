@@ -1,3 +1,16 @@
+﻿// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026  youholic
+//
+// Project:     OpenTxWiFi - IEEE 802.11a TX-only PHY for Zynq 7010
+// Module:      tx_fsm1_bb_gen
+// Description: FSM1 baseband bit-stream generator. Reads PSDU from BRAM,
+//              appends Service field, computes FCS (CRC32 via crc32_serial),
+//              scrambles (via scram_serial) and convolutional-encodes
+//              (via encode) the bit stream. Outputs encoded bits with
+//              AXI-Stream-like backpressure to FSM2 via enc FIFO.
+// Reference:   openwifi project (https://github.com/open-sdr/openwifi)
+//              IEEE Std 802.11-2020, Section 17 (OFDM PHY)
+
 `timescale 1ns / 1ps
 
 module tx_fsm1_bb_gen (
@@ -17,7 +30,7 @@ module tx_fsm1_bb_gen (
 );
 
 //////////////////////////////////////////////////////////////////////////
-// FSM1: 接收MAC帧，完成FCS校验，加扰，编码
+// FSM1: Reads MAC frame, computes FCS, scrambles and encodes bit stream
 //////////////////////////////////////////////////////////////////////////
 localparam IDLE       = 0;
 localparam L_SIG      = 1;
@@ -29,7 +42,7 @@ localparam PAD        = 6;
 
 reg  [2:0] FSM1_curr_state;
 reg  [2:0] FSM1_next_state;
-reg  [7:0] N_DBPS; // 每个OFDM符号承载的数据比特数
+reg  [7:0] N_DBPS; // Number of data bits per OFDM symbol
 always @(*) begin
     case(mcs)
         4'b1011: begin  N_DBPS = 24;  end  //  6 Mbps
@@ -44,7 +57,7 @@ always @(*) begin
     endcase
 end
 
-// 状态转移
+// State transition (clocked)
 always @(posedge clk) begin
     if (arest)
         FSM1_curr_state <= IDLE;
@@ -88,15 +101,15 @@ always @(*) begin
     endcase
 end
 
-// FSM1 计数寄存器
+// FSM1 bit counters
 reg  [4:0]  plcp_bit_cnt;
 reg  [3:0]  service_bit_cnt;
 reg  [4:0]  crc_bit_cnt;
 reg  [11:0] psdu_bit_cnt;
 reg  [7:0]  dbps_bit_cnt;
-// FSM1 输出寄存器
-reg  [14:0] PSDU_BIT_LEN;   // PSDU比特数
-reg         last_bit;       // 边界缓存
+// FSM1 frame length registers
+reg  [14:0] PSDU_BIT_LEN;   // PSDU total bit length
+reg         last_bit;        // Last bit latch (boundary buffer)
 
 always @(posedge clk) begin
     if (arest) begin
@@ -166,7 +179,7 @@ always @(posedge clk) begin
 end
 
 //////////////////////////////////////////////////////////////////////////
-// FCS生成(串行CRC32)
+// FCS (CRC32)
 //////////////////////////////////////////////////////////////////////////
 wire crc_in;
 wire crc_en;
@@ -184,7 +197,7 @@ crc32_serial fcs_inst(
 );
 
 //////////////////////////////////////////////////////////////////////////
-// 数据加扰
+// Scrambler
 //////////////////////////////////////////////////////////////////////////
 reg scram_in;
 wire scram_en;
@@ -210,7 +223,7 @@ scram_serial scram_inst(
 );
 
 //////////////////////////////////////////////////////////////////////////
-// BCC编码
+// BCC Encoder
 //////////////////////////////////////////////////////////////////////////
 wire enc_en;
 wire enc_in;
@@ -230,7 +243,7 @@ encode encode_inst(
 );
 
 //////////////////////////////////////////////////////////////////////////
-//FIFO：对 编码 -> 打孔 路径进行解耦与反压
+// FIFO output: FSM1 -> FSM2 backpressure interface
 //////////////////////////////////////////////////////////////////////////
 assign enc_idata  = enc_data;
 assign enc_ivalid = (FSM1_curr_state >= L_SIG) && (FSM1_curr_state <= PAD);

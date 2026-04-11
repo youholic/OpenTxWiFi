@@ -1,3 +1,13 @@
+﻿// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026  youholic
+//
+// Project:     OpenTxWiFi - IEEE 802.11a TX-only PHY for Zynq 7010
+// Module:      crc32_serial
+// Description: Serial CRC-32 (FCS) generator. Reflected poly 0xEDB88320;
+//              output is bit-inverted CRC state per 802.11 FCS convention.
+
+`timescale 1ns / 1ps
+
 module crc32_serial (
     input   wire clk,
     input   wire arst,
@@ -12,8 +22,8 @@ wire   feedback;
 assign feedback = crc_in ^ crc_state[0]; 
 assign crc_out  = ~ crc_state;
 
-//CRC生成多项式：x^{32} + x^{26} + x^{23} + x^{22} + x^{16} + x^{12} + x^{11} + x^{10} + x^8 + x^7 + x^5 + x^4 + x^2 + x + 1
-//LSB先进，用反转多项式：0xEDB88320
+//CRC generator polynomial: x^{32} + x^{26} + x^{23} + x^{22} + x^{16} + x^{12} + x^{11} + x^{10} + x^8 + x^7 + x^5 + x^4 + x^2 + x + 1
+//LSB-first, reflected polynomial: 0xEDB88320
 always @(posedge clk) begin
     if(arst)begin
         crc_state <= 32'hFFFFFFFF;

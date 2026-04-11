@@ -1,3 +1,14 @@
+﻿// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026  youholic
+//
+// Project:     OpenTxWiFi - IEEE 802.11a TX-only PHY for Zynq 7010
+// Module:      tx_fsm3_rf_out
+// Description: FSM3 RF output sequencer. Sequences L-STF (160 samples),
+//              L-LTF (160 samples), then per-symbol CP (16 samples from
+//              CP FIFO) + OFDM data (64 samples from PKT FIFO).
+// Reference:   openwifi project (https://github.com/open-sdr/openwifi)
+//              IEEE Std 802.11-2020, Section 17 (OFDM PHY)
+
 `timescale 1ns / 1ps
 
 module tx_fsm3_rf_out (
@@ -21,7 +32,7 @@ module tx_fsm3_rf_out (
 );
 
 //////////////////////////////////////////////////////////////////////////
-// FSM3: 前导码及循环前缀拼接
+// FSM3: Preamble and cyclic prefix concatenation output
 //////////////////////////////////////////////////////////////////////////
 localparam IDLE      = 0;
 localparam L_STF     = 1;

@@ -1,3 +1,13 @@
+﻿// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026  youholic
+//
+// Project:     OpenTxWiFi - IEEE 802.11a TX-only PHY for Zynq 7010
+// Module:      scram_serial
+// Description: Serial scrambler using a 7-bit LFSR (poly x^7+x^4+1,
+//              IEEE 802.11). Seed from init_scram_state at reset.
+
+`timescale 1ns / 1ps
+
 module scram_serial (
     input  wire clk,
     input  wire arst,
