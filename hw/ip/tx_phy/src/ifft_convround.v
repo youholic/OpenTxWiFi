@@ -1,4 +1,4 @@
-﻿// Modified for OpenTxWiFi project by youholic, 2026-04
+// Modified for OpenTxWiFi project by youholic, 2026-04
 ////////////////////////////////////////////////////////////////////////////////
 //
 // Filename: 	convround.v

@@ -1,4 +1,4 @@
-﻿// Modified for OpenTxWiFi project by youholic, 2026-04
+// Modified for OpenTxWiFi project by youholic, 2026-04
 //
 // Copyright 2012-2014 Ettus Research LLC
 // Copyright 2018 Ettus Research, a National Instruments Company

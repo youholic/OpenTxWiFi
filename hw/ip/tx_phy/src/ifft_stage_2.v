@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026  youholic
 //
 // Project:     OpenTxWiFi - IEEE 802.11a TX-only PHY for Zynq 7010
@@ -30,37 +30,38 @@ end
 wire started = i_sync_reg || i_sync;
 
 reg  cnt;
-reg  [31:0] delay_reg;
+reg  [33:0] delay_reg;
 always @(posedge i_clk) begin
     if (i_reset) cnt <= 0;
     else if (i_ce && started) begin
         cnt <= ~cnt;
         // cnt == 0: latch x0 into delay_reg
         // cnt == 1: latch diff = x0 - x1 for the next cycle
-        delay_reg <= (!cnt) ? i_data : {diff_i, diff_q};
+        delay_reg <= (!cnt) ? {2'b0, i_data} : {diff_i, diff_q};
     end
 end
 // -------- Stage 1: Combinational butterfly adder --------
 // When cnt==1: delay_reg holds x0, i_data is x1 -> butterfly is valid
 // When cnt==0: delay_reg holds previous diff -> butterfly is valid
 wire signed [16:0] sum_i,sum_q,diff_i,diff_q;
-assign sum_q  = (delay_reg[15:0])  + (i_data[15:0]);
-assign sum_i  = (delay_reg[31:16]) + (i_data[31:16]);
-assign diff_q = (delay_reg[15:0])  - (i_data[15:0]);
-assign diff_i = (delay_reg[31:16]) - (i_data[31:16]);
+assign sum_q  = $signed(delay_reg[15:0])  + $signed(i_data[15:0]);
+assign sum_i  = $signed(delay_reg[31:16]) + $signed(i_data[31:16]);
+assign diff_q = $signed(delay_reg[15:0])  - $signed(i_data[15:0]);
+assign diff_i = $signed(delay_reg[31:16]) - $signed(i_data[31:16]);
+
 
 // -------- Stage 2: Output MUX --------
 wire signed [16:0] data_i,data_q;
 // cnt==1 (upper half): use sum directly
 // cnt==0 (lower half): use diff latched from delay_reg in previous cycle
-assign data_i = cnt ? sum_i : (delay_reg[31:16]);
-assign data_q = cnt ? sum_q : (delay_reg[15:0]);
+assign data_i = cnt ? sum_i : (delay_reg[33:17]);
+assign data_q = cnt ? sum_q : (delay_reg[16:0]);
 
 wire [15:0] o_data_i, o_data_q;
 // OpenWifi last stage has no twiddle rotation; pass 17-bit value through
 // convround(SHIFT=0) extracts [16:1], i.e. divides by 2
-convround #(IWIDTH+1, 16, 0) cv_li(i_clk, i_ce, data_i, o_data_i);
-convround #(IWIDTH+1, 16, 0) cv_lq(i_clk, i_ce, data_q, o_data_q);
+convround #(IWIDTH+1, 16, 1) cv_li(i_clk, i_ce, data_i, o_data_i);
+convround #(IWIDTH+1, 16, 1) cv_lq(i_clk, i_ce, data_q, o_data_q);
 
 //-------- output --------
 assign o_data = {o_data_i, o_data_q};

@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026  youholic
 //
 // Project:     OpenTxWiFi - IEEE 802.11a TX-only PHY for Zynq 7010

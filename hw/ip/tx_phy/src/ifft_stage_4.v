@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026  youholic
 //
 // Project:     OpenTxWiFi - IEEE 802.11a TX-only PHY for Zynq 7010
@@ -76,10 +76,10 @@ end
 // -------- Stage 1: Combinational adder --------
 wire signed [IWIDTH:0] sum_q, sum_i, diff_q, diff_i;
 
-assign    sum_q  = (delay_out[15:0])  + (i_data[15:0]);
-assign    sum_i  = (delay_out[31:16]) + (i_data[31:16]);
-assign    diff_q = (delay_out[15:0])  - (i_data[15:0]);
-assign    diff_i = (delay_out[31:16]) - (i_data[31:16]);
+assign    sum_q  = $signed(delay_out[15:0])  + $signed(i_data[15:0]);
+assign    sum_i  = $signed(delay_out[31:16]) + $signed(i_data[31:16]);
+assign    diff_q = $signed(delay_out[15:0])  - $signed(i_data[15:0]);
+assign    diff_i = $signed(delay_out[31:16]) - $signed(i_data[31:16]);
 
 // -------- Stage 2: convround --------
 wire signed [15:0] sum_out_q, sum_out_i;
@@ -91,8 +91,8 @@ convround #(IWIDTH+1, 16, 0) cv_ri(i_clk, i_ce, diff_i, diff_out_i);
 convround #(IWIDTH+1, 16, 0) cv_rq(i_clk, i_ce, diff_q, diff_out_q);
 // -------- Stage 3: Twiddle rotation (W4 = {1, -j}) --------
 wire signed [31:0] diff_coe_0, diff_coe_1;
-assign diff_coe_0 = { diff_out_i,  diff_out_q};
-assign diff_coe_1 = {-diff_out_q,  diff_out_i}; 
+assign diff_coe_0 = $signed({ diff_out_i,  diff_out_q});
+assign diff_coe_1 = $signed({-diff_out_q,  diff_out_i}); 
 
 wire signed [31:0] sum_out  = {sum_out_i,  sum_out_q};
 wire signed [31:0] diff_out = cnt_p1[0] ? diff_coe_1 : diff_coe_0;

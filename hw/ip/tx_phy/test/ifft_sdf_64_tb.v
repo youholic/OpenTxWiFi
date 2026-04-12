@@ -10,6 +10,8 @@ reg         i_ce;
 reg  [31:0] i_data;
 wire        o_sync;
 wire [31:0] o_data;
+wire        ref_o_sync;
+wire [31:0] ref_o_data;
 
 integer cycle_count;
 integer total_case_count;
@@ -45,6 +47,15 @@ ifft_sdf_64 dut (
     .o_data(o_data)
 );
 
+ifftmain ref_dut (
+    .i_clk(i_clk),
+    .i_reset(i_reset),
+    .i_ce(i_ce),
+    .i_sample(i_data),
+    .o_result(ref_o_data),
+    .o_sync(ref_o_sync)
+);
+
 function has_unknown_1;
     input value;
     begin
@@ -66,6 +77,20 @@ function [15:0] abs16;
             abs16 = (~value) + 16'd1;
         end else begin
             abs16 = value;
+        end
+    end
+endfunction
+
+function [16:0] abs_diff16_signed;
+    input [15:0] lhs;
+    input [15:0] rhs;
+    reg signed [16:0] diff;
+    begin
+        diff = $signed({lhs[15], lhs}) - $signed({rhs[15], rhs});
+        if (diff < 0) begin
+            abs_diff16_signed = -diff;
+        end else begin
+            abs_diff16_signed = diff;
         end
     end
 endfunction
@@ -308,15 +333,24 @@ task automatic drive_stim_frame;
         @(negedge i_clk);
         i_reset = 1'b0;
         i_ce = 1'b1;
-        i_data = 32'h0000_0000;
+        i_data = stim_frame[0];
 
-        for (idx = 0; idx < 64; idx = idx + 1) begin
+        if (pause_after_sample == 0) begin
+            for (pause_idx = 0; pause_idx < pause_cycles; pause_idx = pause_idx + 1) begin
+                @(negedge i_clk);
+                i_reset = 1'b0;
+                i_ce = 1'b0;
+                i_data = 32'h0000_0000;
+            end
+        end
+
+        for (idx = 1; idx < 64; idx = idx + 1) begin
             @(negedge i_clk);
             i_reset = 1'b0;
             i_ce = 1'b1;
             i_data = stim_frame[idx];
 
-            if (pause_after_sample >= 0 && idx == pause_after_sample) begin
+            if (pause_after_sample > 0 && idx == pause_after_sample) begin
                 for (pause_idx = 0; pause_idx < pause_cycles; pause_idx = pause_idx + 1) begin
                     @(negedge i_clk);
                     i_reset = 1'b0;
@@ -346,9 +380,9 @@ task automatic drive_two_frames_back_to_back;
         @(negedge i_clk);
         i_reset = 1'b0;
         i_ce = 1'b1;
-        i_data = 32'h0000_0000;
+        i_data = stim_frame[0];
 
-        for (idx = 0; idx < 64; idx = idx + 1) begin
+        for (idx = 1; idx < 64; idx = idx + 1) begin
             @(negedge i_clk);
             i_reset = 1'b0;
             i_ce = 1'b1;
@@ -375,14 +409,16 @@ task automatic drive_two_frames_back_to_back;
     end
 endtask
 
-task automatic capture_dut_frame;
+task automatic capture_dut_frame_with_sync;
     input integer frame_sel;
     input integer timeout_cycles;
+    output integer sync_cycle;
     integer wait_idx;
     integer sample_idx;
     reg sync_seen;
     begin : capture_block
         sync_seen = 1'b0;
+        sync_cycle = -1;
         phase = PHASE_WAIT_SYNC;
 
         begin : wait_sync_loop
@@ -392,6 +428,7 @@ task automatic capture_dut_frame;
 
                 if (o_sync === 1'b1) begin
                     sync_seen = 1'b1;
+                    sync_cycle = cycle_count;
                     phase = PHASE_CAPTURE;
                     store_frame_sample(frame_sel, 0, o_data);
 
@@ -417,6 +454,79 @@ task automatic capture_dut_frame;
         end
 
         phase = PHASE_NONE;
+    end
+endtask
+
+task automatic capture_dut_frame;
+    input integer frame_sel;
+    input integer timeout_cycles;
+    integer sync_cycle_unused;
+    begin
+        capture_dut_frame_with_sync(frame_sel, timeout_cycles, sync_cycle_unused);
+    end
+endtask
+
+task automatic capture_ref_frame_with_sync;
+    input integer frame_sel;
+    input integer timeout_cycles;
+    output integer sync_cycle;
+    integer wait_idx;
+    integer sample_idx;
+    reg sync_seen;
+    begin : capture_block
+        sync_seen = 1'b0;
+        sync_cycle = -1;
+
+        begin : wait_sync_loop
+            for (wait_idx = 0; wait_idx < timeout_cycles; wait_idx = wait_idx + 1) begin
+                @(posedge i_clk);
+                #1;
+
+                if (has_unknown_1(ref_o_sync)) begin
+                    record_fail("reference o_sync contains X/Z");
+                end
+
+                if (ref_o_sync === 1'b1) begin
+                    sync_seen = 1'b1;
+                    sync_cycle = cycle_count;
+                    store_frame_sample(frame_sel, 0, ref_o_data);
+
+                    if (has_unknown_32(ref_o_data)) begin
+                        record_fail("reference o_data contains X/Z during capture");
+                    end
+
+                    for (sample_idx = 1; sample_idx < 64; sample_idx = sample_idx + 1) begin
+                        @(posedge i_clk);
+                        #1;
+
+                        if (ref_o_sync !== 1'b0) begin
+                            record_fail("reference o_sync must stay low within captured frame");
+                        end
+
+                        if (has_unknown_32(ref_o_data)) begin
+                            record_fail("reference o_data contains X/Z during capture");
+                        end
+
+                        store_frame_sample(frame_sel, sample_idx, ref_o_data);
+                    end
+
+                    disable wait_sync_loop;
+                end
+            end
+        end
+
+        if (!sync_seen) begin
+            record_fail("did not observe reference o_sync within timeout");
+        end
+    end
+endtask
+
+task automatic capture_ref_frame;
+    input integer frame_sel;
+    input integer timeout_cycles;
+    integer sync_cycle_unused;
+    begin
+        capture_ref_frame_with_sync(frame_sel, timeout_cycles, sync_cycle_unused);
     end
 endtask
 
@@ -490,6 +600,52 @@ task automatic compare_frames_exact;
                 record_fail(compare_name);
             end
         end
+    end
+endtask
+
+task automatic compare_frames_lsb_tolerance;
+    input integer frame_sel_a;
+    input integer frame_sel_b;
+    input integer tolerance_lsb;
+    input [8*80-1:0] compare_name;
+    integer idx;
+    integer exact_count;
+    integer max_real_diff;
+    integer max_imag_diff;
+    reg [31:0] sample_a;
+    reg [31:0] sample_b;
+    reg [16:0] real_diff;
+    reg [16:0] imag_diff;
+    begin
+        exact_count = 0;
+        max_real_diff = 0;
+        max_imag_diff = 0;
+
+        for (idx = 0; idx < 64; idx = idx + 1) begin
+            sample_a = get_frame_sample(frame_sel_a, idx);
+            sample_b = get_frame_sample(frame_sel_b, idx);
+            real_diff = abs_diff16_signed(sample_a[31:16], sample_b[31:16]);
+            imag_diff = abs_diff16_signed(sample_a[15:0], sample_b[15:0]);
+
+            if (real_diff > max_real_diff) begin
+                max_real_diff = real_diff;
+            end
+
+            if (imag_diff > max_imag_diff) begin
+                max_imag_diff = imag_diff;
+            end
+
+            if (real_diff == 0 && imag_diff == 0) begin
+                exact_count = exact_count + 1;
+            end
+
+            if (real_diff > tolerance_lsb || imag_diff > tolerance_lsb) begin
+                record_fail(compare_name);
+            end
+        end
+
+        $display("INFO: testcase=%0d compare=%0s exact_matches=%0d/64 max_real_diff=%0d max_imag_diff=%0d",
+            current_case_id, compare_name, exact_count, max_real_diff, max_imag_diff);
     end
 endtask
 
@@ -638,9 +794,46 @@ task automatic run_tc_007;
 endtask
 
 task automatic run_tc_008_openwifi_compare;
+    integer dut_sync_cycle_a;
+    integer ref_sync_cycle_a;
+    integer dut_sync_cycle_b;
+    integer ref_sync_cycle_b;
     begin
         start_case(8, "TC-IFFT-008 openwifi compare");
-        record_fail("TC-IFFT-008 is reserved; openwifi reference compare is not wired in this tb yet");
+
+        dut_sync_cycle_a = -1;
+        ref_sync_cycle_a = -1;
+        dut_sync_cycle_b = -1;
+        ref_sync_cycle_b = -1;
+
+        apply_reset_cycles(12);
+        load_mix_fixed_vector_a();
+
+        fork
+            drive_stim_frame(-1, 0, 256);
+            capture_dut_frame_with_sync(0, 512, dut_sync_cycle_a);
+            capture_ref_frame_with_sync(1, 512, ref_sync_cycle_a);
+        join
+
+        compare_frames_lsb_tolerance(0, 1, 1,
+            "openwifi compare vector_a exceeded 1 LSB tolerance");
+        $display("INFO: testcase=%0d dut_sync_cycle_a=%0d ref_sync_cycle_a=%0d",
+            current_case_id, dut_sync_cycle_a, ref_sync_cycle_a);
+
+        apply_reset_cycles(12);
+        load_mix_fixed_vector_b();
+
+        fork
+            drive_stim_frame(-1, 0, 256);
+            capture_dut_frame_with_sync(2, 512, dut_sync_cycle_b);
+            capture_ref_frame_with_sync(3, 512, ref_sync_cycle_b);
+        join
+
+        compare_frames_lsb_tolerance(2, 3, 1,
+            "openwifi compare vector_b exceeded 1 LSB tolerance");
+        $display("INFO: testcase=%0d dut_sync_cycle_b=%0d ref_sync_cycle_b=%0d",
+            current_case_id, dut_sync_cycle_b, ref_sync_cycle_b);
+
         finish_case();
     end
 endtask
@@ -656,6 +849,7 @@ task automatic run_selected_cases;
                 run_tc_005_fixed_mix_repeatability();
                 run_tc_006_pause_resume();
                 run_tc_007();
+                run_tc_008_openwifi_compare();
             end
             1: run_tc_001_reset_idle();
             2: run_tc_002_all_zero_input();

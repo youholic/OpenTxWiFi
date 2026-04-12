@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Modified for OpenTxWiFi project by youholic, 2026-04
 /*
  * Legacy long_preamble_rom - TODO

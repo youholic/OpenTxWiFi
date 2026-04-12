@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026  youholic
 //
 // Project:     OpenTxWiFi - IEEE 802.11a TX-only PHY for Zynq 7010
@@ -56,7 +56,7 @@ wire              wr_bfpart = cnt_p3[LGSPAN];      // Write phase: butterfly upp
 // --- 3. Delay-line RAM (Simple Dual Port) ---
 reg  [31:0]           delay_line [0:(1<<LGSPAN)-1];
 reg  [(2*CWIDTH-1):0] cmem       [0:(1<<LGSPAN)-1];
-initial (COEFFILE, cmem);
+initial $readmemh(COEFFILE, cmem);
     // Combinational read; pipeline registers align with butterfly timing
 reg  [31:0]           delay_out_p1, delay_out_p2, delay_out_p3;
 wire [31:0]           delay_out = delay_line[addr_r];
@@ -83,32 +83,32 @@ end
 // --- 4. DSP butterfly compute pipeline (P=3) ---
 // -------- Stage 1: Adder tree (compute sum/diff from delay_out and i_data) --------
 reg signed [IWIDTH:0] sum_q, sum_i, diff_q, diff_i;
-reg [CWIDTH-1:0] coef_i, coef_q;
+reg signed [CWIDTH-1:0] coef_i, coef_q;
 
 always @(posedge i_clk) begin
     if (i_ce) begin
         // Latch delay_out and i_data as sum/diff
-        sum_q  <= (delay_out[15:0])  + (i_data[15:0]);
-        sum_i  <= (delay_out[31:16]) + (i_data[31:16]);
-        diff_q <= (delay_out[15:0])  - (i_data[15:0]);
-        diff_i <= (delay_out[31:16]) - (i_data[31:16]);
-        coef_i <= coef_comb[2*CWIDTH-1 : CWIDTH];
-        coef_q <= coef_comb[CWIDTH-1 : 0];
+        sum_q  <= $signed(delay_out[15:0])  + $signed(i_data[15:0]);
+        sum_i  <= $signed(delay_out[31:16]) + $signed(i_data[31:16]);
+        diff_q <= $signed(delay_out[15:0])  - $signed(i_data[15:0]);
+        diff_i <= $signed(delay_out[31:16]) - $signed(i_data[31:16]);
+        coef_i <= $signed(coef_comb[2*CWIDTH-1 : CWIDTH]);
+        coef_q <= $signed(coef_comb[CWIDTH-1 : 0]);
     end
 end
 
 // -------- Stage 2: Complex multiply targeting MREG --------
 reg signed [IWIDTH+CWIDTH:0] prod_qq, prod_ii, prod_qi, prod_iq;
-reg [CWIDTH+IWIDTH:0] sum_i_ext, sum_q_ext; // Sum path also needs one pipeline stage
+reg signed [CWIDTH+IWIDTH:0] sum_i_ext, sum_q_ext; // Sum path also needs one pipeline stage
 always @(posedge i_clk) begin
     if (i_ce) begin
-        prod_qq <= diff_q * (coef_q);
-        prod_ii <= diff_i * (coef_i);
-        prod_qi <= diff_q * (coef_i);
-        prod_iq <= diff_i * (coef_q);
+        prod_qq <= $signed(diff_q) * $signed(coef_q);
+        prod_ii <= $signed(diff_i) * $signed(coef_i);
+        prod_qi <= $signed(diff_q) * $signed(coef_i);
+        prod_iq <= $signed(diff_i) * $signed(coef_q);
         
-        sum_i_ext <= { {2{sum_i[IWIDTH]}}, sum_i, {(CWIDTH-2){1'b0}} };
-        sum_q_ext <= { {2{sum_q[IWIDTH]}}, sum_q, {(CWIDTH-2){1'b0}} };
+        sum_i_ext <= $signed({ {2{sum_i[IWIDTH]}}, sum_i, {(CWIDTH-2){1'b0}} });
+        sum_q_ext <= $signed({ {2{sum_q[IWIDTH]}}, sum_q, {(CWIDTH-2){1'b0}} });
     end
 end
 // Only 38 bits of intermediate product are meaningful
