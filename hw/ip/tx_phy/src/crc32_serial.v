@@ -10,7 +10,7 @@
 
 module crc32_serial (
     input   wire clk,
-    input   wire arst,
+    input   wire arest,
     input   wire enable,
     input   wire crc_in,
 
@@ -25,7 +25,7 @@ assign crc_out  = ~ crc_state;
 //CRC generator polynomial: x^{32} + x^{26} + x^{23} + x^{22} + x^{16} + x^{12} + x^{11} + x^{10} + x^8 + x^7 + x^5 + x^4 + x^2 + x + 1
 //LSB-first, reflected polynomial: 0xEDB88320
 always @(posedge clk) begin
-    if(arst)begin
+    if(arest)begin
         crc_state <= 32'hFFFFFFFF;
     end 
     else if(enable) begin

@@ -10,7 +10,7 @@
 
 module encode (
     input  wire clk,
-    input  wire arst,
+    input  wire arest,
     input  wire enc_en,
     input  wire enc_in,
 
@@ -18,7 +18,7 @@ module encode (
 );
     reg [5:0] state;
     always @(posedge clk)
-    if (arst) begin
+    if (arest) begin
         state <= 0;
     end else if(enc_en) begin
         state <= {state[4:0], enc_in};

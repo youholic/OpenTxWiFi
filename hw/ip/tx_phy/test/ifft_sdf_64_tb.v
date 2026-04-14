@@ -22,6 +22,20 @@ integer current_case_id;
 
 reg [8*64-1:0] current_case_name;
 
+localparam integer TC_IFFT_001 = 1;
+localparam integer TC_IFFT_002 = 2;
+localparam integer TC_IFFT_003 = 3;
+localparam integer TC_IFFT_004 = 4;
+localparam integer TC_IFFT_005 = 5;
+localparam integer TC_IFFT_006 = 6;
+localparam integer TC_IFFT_007 = 7;
+localparam integer TC_IFFT_008 = 8;
+
+localparam integer FRAME_SLOT_0 = 0;
+localparam integer FRAME_SLOT_1 = 1;
+localparam integer FRAME_SLOT_2 = 2;
+localparam integer FRAME_SLOT_3 = 3;
+
 localparam PHASE_NONE         = 0;
 localparam PHASE_RESET        = 1;
 localparam PHASE_IDLE         = 2;
@@ -33,10 +47,8 @@ integer phase;
 
 reg [31:0] stim_frame     [0:63];
 reg [31:0] stim_frame_alt [0:63];
-reg [31:0] frame_0        [0:63];
-reg [31:0] frame_1        [0:63];
-reg [31:0] frame_2        [0:63];
-reg [31:0] frame_3        [0:63];
+// Flattened frame storage: slot * 64 + sample_idx.
+reg [31:0] frame_mem      [0:255];
 
 ifft_sdf_64 dut (
     .i_clk(i_clk),
@@ -56,6 +68,9 @@ ifftmain ref_dut (
     .o_sync(ref_o_sync)
 );
 
+//////////////////////////////////////////////////////////////////////////
+// Pure helpers: no timing control, no side effects.
+//////////////////////////////////////////////////////////////////////////
 function has_unknown_1;
     input value;
     begin
@@ -95,20 +110,40 @@ function [16:0] abs_diff16_signed;
     end
 endfunction
 
-function [31:0] get_frame_sample;
-    input integer frame_sel;
-    input integer idx;
+function [8*64-1:0] testcase_name;
+    input integer case_id;
     begin
-        case (frame_sel)
-            0: get_frame_sample = frame_0[idx];
-            1: get_frame_sample = frame_1[idx];
-            2: get_frame_sample = frame_2[idx];
-            3: get_frame_sample = frame_3[idx];
-            default: get_frame_sample = 32'hxxxx_xxxx;
+        case (case_id)
+            TC_IFFT_001: testcase_name = "TC-IFFT-001 reset and idle behavior";
+            TC_IFFT_002: testcase_name = "TC-IFFT-002 all zero input";
+            TC_IFFT_003: testcase_name = "TC-IFFT-003 single tone input";
+            TC_IFFT_004: testcase_name = "TC-IFFT-004 conjugate symmetric input";
+            TC_IFFT_005: testcase_name = "TC-IFFT-005 fixed mixed vector repeatability";
+            TC_IFFT_006: testcase_name = "TC-IFFT-006 i_ce pause and resume";
+            TC_IFFT_007: testcase_name = "TC-IFFT-007 continuous two frame streaming";
+            TC_IFFT_008: testcase_name = "TC-IFFT-008 openwifi compare";
+            default: testcase_name = "TC-IFFT-UNKNOWN";
         endcase
     end
 endfunction
 
+function [31:0] get_frame_sample;
+    input integer frame_sel;
+    input integer idx;
+    integer flat_idx;
+    begin
+        if (frame_sel < 0 || frame_sel > 3 || idx < 0 || idx > 63) begin
+            get_frame_sample = 32'hxxxx_xxxx;
+        end else begin
+            flat_idx = frame_sel * 64 + idx;
+            get_frame_sample = frame_mem[flat_idx];
+        end
+    end
+endfunction
+
+///////////////////////////////////////////////////////////////////////////////
+// Infrastructure helpers: state reset, bookkeeping, and shared storage access.
+///////////////////////////////////////////////////////////////////////////////
 task automatic record_fail;
     input [8*120-1:0] msg;
     begin
@@ -130,11 +165,8 @@ endtask
 task automatic clear_capture_frames;
     integer idx;
     begin
-        for (idx = 0; idx < 64; idx = idx + 1) begin
-            frame_0[idx] = 32'h0000_0000;
-            frame_1[idx] = 32'h0000_0000;
-            frame_2[idx] = 32'h0000_0000;
-            frame_3[idx] = 32'h0000_0000;
+        for (idx = 0; idx < 256; idx = idx + 1) begin
+            frame_mem[idx] = 32'h0000_0000;
         end
     end
 endtask
@@ -143,14 +175,14 @@ task automatic store_frame_sample;
     input integer frame_sel;
     input integer idx;
     input [31:0] value;
+    integer flat_idx;
     begin
-        case (frame_sel)
-            0: frame_0[idx] = value;
-            1: frame_1[idx] = value;
-            2: frame_2[idx] = value;
-            3: frame_3[idx] = value;
-            default: record_fail("store_frame_sample got invalid frame selector");
-        endcase
+        if (frame_sel < 0 || frame_sel > 3 || idx < 0 || idx > 63) begin
+            record_fail("store_frame_sample got invalid frame selector");
+        end else begin
+            flat_idx = frame_sel * 64 + idx;
+            frame_mem[flat_idx] = value;
+        end
     end
 endtask
 
@@ -175,11 +207,10 @@ endtask
 
 task automatic start_case;
     input integer case_id;
-    input [8*64-1:0] case_name;
     begin
         total_case_count = total_case_count + 1;
         current_case_id = case_id;
-        current_case_name = case_name;
+        current_case_name = testcase_name(case_id);
         current_case_fail_count = 0;
         phase = PHASE_NONE;
         i_reset = 1'b1;
@@ -205,6 +236,9 @@ task automatic finish_case;
     end
 endtask
 
+///////////////////////////////////////////////////////////////////////////////
+// Testcase tasks：test_vector
+///////////////////////////////////////////////////////////////////////////////
 task automatic apply_reset_cycles;
     input integer reset_cycles;
     integer idx;
@@ -323,6 +357,9 @@ task automatic load_mix_fixed_vector_b_to_alt;
     end
 endtask
 
+////////////////////////////////////////////////////////////////////////////////////
+// Drive one 64-sample frame with optional i_ce pause and configurable tail padding.
+////////////////////////////////////////////////////////////////////////////////////
 task automatic drive_stim_frame;
     input integer pause_after_sample;
     input integer pause_cycles;
@@ -373,6 +410,7 @@ task automatic drive_stim_frame;
     end
 endtask
 
+// Drive two frames without an idle gap to verify streaming frame boundaries.
 task automatic drive_two_frames_back_to_back;
     input integer tail_cycles;
     integer idx;
@@ -409,7 +447,11 @@ task automatic drive_two_frames_back_to_back;
     end
 endtask
 
-task automatic capture_dut_frame_with_sync;
+////////////////////////////////////////////////////////////////////////////////////
+// Capture starts on the first sync pulse and records the following 64 valid samples.
+// sync_cycle returns the cycle where the frame start was observed.
+////////////////////////////////////////////////////////////////////////////////////
+task automatic capture_dut_frame;
     input integer frame_sel;
     input integer timeout_cycles;
     output integer sync_cycle;
@@ -457,16 +499,8 @@ task automatic capture_dut_frame_with_sync;
     end
 endtask
 
-task automatic capture_dut_frame;
-    input integer frame_sel;
-    input integer timeout_cycles;
-    integer sync_cycle_unused;
-    begin
-        capture_dut_frame_with_sync(frame_sel, timeout_cycles, sync_cycle_unused);
-    end
-endtask
-
-task automatic capture_ref_frame_with_sync;
+// Reference capture mirrors DUT capture so TC008 compares aligned windows.
+task automatic capture_ref_frame;
     input integer frame_sel;
     input integer timeout_cycles;
     output integer sync_cycle;
@@ -521,23 +555,23 @@ task automatic capture_ref_frame_with_sync;
     end
 endtask
 
-task automatic capture_ref_frame;
-    input integer frame_sel;
-    input integer timeout_cycles;
-    integer sync_cycle_unused;
-    begin
-        capture_ref_frame_with_sync(frame_sel, timeout_cycles, sync_cycle_unused);
-    end
-endtask
-
+////////////////////////////////////////////////////////////////////////////////////
+// Check layer: each task translates a pure predicate into PASS/FAIL reporting.
+////////////////////////////////////////////////////////////////////////////////////
 task automatic check_frame_all_zero;
     input integer frame_sel;
     integer idx;
+    reg fail_found;
     begin
+        fail_found = 1'b0;
         for (idx = 0; idx < 64; idx = idx + 1) begin
             if (get_frame_sample(frame_sel, idx) !== 32'h0000_0000) begin
-                record_fail("frame expected to be all zero");
+                fail_found = 1'b1;
             end
+        end
+
+        if (fail_found) begin
+            record_fail("frame expected to be all zero");
         end
     end
 endtask
@@ -564,12 +598,18 @@ task automatic check_frame_constant;
     input integer frame_sel;
     integer idx;
     reg [31:0] ref_sample;
+    reg fail_found;
     begin
+        fail_found = 1'b0;
         ref_sample = get_frame_sample(frame_sel, 0);
         for (idx = 1; idx < 64; idx = idx + 1) begin
             if (get_frame_sample(frame_sel, idx) !== ref_sample) begin
-                record_fail("frame expected to be constant across all 64 samples");
+                fail_found = 1'b1;
             end
+        end
+
+        if (fail_found) begin
+            record_fail("frame expected to be constant across all 64 samples");
         end
     end
 endtask
@@ -579,12 +619,18 @@ task automatic check_frame_imag_small;
     input [15:0] tolerance;
     integer idx;
     reg [31:0] sample_val;
+    reg fail_found;
     begin
+        fail_found = 1'b0;
         for (idx = 0; idx < 64; idx = idx + 1) begin
             sample_val = get_frame_sample(frame_sel, idx);
             if (abs16(sample_val[15:0]) > tolerance) begin
-                record_fail("frame imaginary component exceeded tolerance");
+                fail_found = 1'b1;
             end
+        end
+
+        if (fail_found) begin
+            record_fail("frame imaginary component exceeded tolerance");
         end
     end
 endtask
@@ -594,11 +640,17 @@ task automatic compare_frames_exact;
     input integer frame_sel_b;
     input [8*80-1:0] compare_name;
     integer idx;
+    reg fail_found;
     begin
+        fail_found = 1'b0;
         for (idx = 0; idx < 64; idx = idx + 1) begin
             if (get_frame_sample(frame_sel_a, idx) !== get_frame_sample(frame_sel_b, idx)) begin
-                record_fail(compare_name);
+                fail_found = 1'b1;
             end
+        end
+
+        if (fail_found) begin
+            record_fail(compare_name);
         end
     end
 endtask
@@ -608,24 +660,30 @@ task automatic compare_frames_lsb_tolerance;
     input integer frame_sel_b;
     input integer tolerance_lsb;
     input [8*80-1:0] compare_name;
-    integer idx;
     integer exact_count;
     integer max_real_diff;
     integer max_imag_diff;
+    integer idx;
     reg [31:0] sample_a;
     reg [31:0] sample_b;
     reg [16:0] real_diff;
     reg [16:0] imag_diff;
+    reg fail_found;
     begin
         exact_count = 0;
         max_real_diff = 0;
         max_imag_diff = 0;
+        fail_found = 1'b0;
 
         for (idx = 0; idx < 64; idx = idx + 1) begin
             sample_a = get_frame_sample(frame_sel_a, idx);
             sample_b = get_frame_sample(frame_sel_b, idx);
             real_diff = abs_diff16_signed(sample_a[31:16], sample_b[31:16]);
             imag_diff = abs_diff16_signed(sample_a[15:0], sample_b[15:0]);
+
+            if (sample_a === sample_b) begin
+                exact_count = exact_count + 1;
+            end
 
             if (real_diff > max_real_diff) begin
                 max_real_diff = real_diff;
@@ -635,13 +693,13 @@ task automatic compare_frames_lsb_tolerance;
                 max_imag_diff = imag_diff;
             end
 
-            if (real_diff == 0 && imag_diff == 0) begin
-                exact_count = exact_count + 1;
-            end
-
             if (real_diff > tolerance_lsb || imag_diff > tolerance_lsb) begin
-                record_fail(compare_name);
+                fail_found = 1'b1;
             end
+        end
+
+        if (fail_found) begin
+            record_fail(compare_name);
         end
 
         $display("INFO: testcase=%0d compare=%0s exact_matches=%0d/64 max_real_diff=%0d max_imag_diff=%0d",
@@ -649,9 +707,12 @@ task automatic compare_frames_lsb_tolerance;
     end
 endtask
 
+////////////////////////////////////////////////////////////////////////////////////
+// Testcase layer: each case should read as "prepare, drive/capture, check".
+////////////////////////////////////////////////////////////////////////////////////
 task automatic run_tc_001_reset_idle;
     begin
-        start_case(1, "TC-IFFT-001 reset and idle behavior");
+        start_case(TC_IFFT_001);
         apply_reset_cycles(12);
         hold_idle_cycles(24);
         finish_case();
@@ -659,120 +720,128 @@ task automatic run_tc_001_reset_idle;
 endtask
 
 task automatic run_tc_002_all_zero_input;
+    integer sync_cycle_unused;
     begin
-        start_case(2, "TC-IFFT-002 all zero input");
+        start_case(TC_IFFT_002);
         apply_reset_cycles(12);
         load_zero_vector();
 
         fork
             drive_stim_frame(-1, 0, 256);
-            capture_dut_frame(0, 512);
+            capture_dut_frame(FRAME_SLOT_0, 512, sync_cycle_unused);
         join
 
-        check_frame_all_zero(0);
+        check_frame_all_zero(FRAME_SLOT_0);
         finish_case();
     end
 endtask
 
 task automatic run_tc_003_single_tone_input;
+    integer sync_cycle_unused;
     begin
-        start_case(3, "TC-IFFT-003 single tone input");
+        start_case(TC_IFFT_003);
         apply_reset_cycles(12);
         load_dc_tone_vector();
 
         fork
             drive_stim_frame(-1, 0, 256);
-            capture_dut_frame(0, 512);
+            capture_dut_frame(FRAME_SLOT_0, 512, sync_cycle_unused);
         join
 
-        check_frame_not_all_zero(0);
-        check_frame_constant(0);
-        check_frame_imag_small(0, 16'd1);
+        check_frame_not_all_zero(FRAME_SLOT_0);
+        check_frame_constant(FRAME_SLOT_0);
+        check_frame_imag_small(FRAME_SLOT_0, 16'd1);
         finish_case();
     end
 endtask
 
 task automatic run_tc_004_conj_sym_input;
+    integer sync_cycle_unused;
     begin
-        start_case(4, "TC-IFFT-004 conjugate symmetric input");
+        start_case(TC_IFFT_004);
         apply_reset_cycles(12);
         load_conj_sym_vector();
 
         fork
             drive_stim_frame(-1, 0, 256);
-            capture_dut_frame(0, 512);
+            capture_dut_frame(FRAME_SLOT_0, 512, sync_cycle_unused);
         join
 
-        check_frame_not_all_zero(0);
-        check_frame_imag_small(0, 16'd2);
+        check_frame_not_all_zero(FRAME_SLOT_0);
+        check_frame_imag_small(FRAME_SLOT_0, 16'd2);
         finish_case();
     end
 endtask
 
 task automatic run_tc_005_fixed_mix_repeatability;
+    integer sync_cycle_unused;
     begin
-        start_case(5, "TC-IFFT-005 fixed mixed vector repeatability");
+        start_case(TC_IFFT_005);
 
         apply_reset_cycles(12);
         load_mix_fixed_vector_a();
         fork
             drive_stim_frame(-1, 0, 256);
-            capture_dut_frame(0, 512);
+            capture_dut_frame(FRAME_SLOT_0, 512, sync_cycle_unused);
         join
 
         apply_reset_cycles(12);
         load_mix_fixed_vector_a();
         fork
             drive_stim_frame(-1, 0, 256);
-            capture_dut_frame(1, 512);
+            capture_dut_frame(FRAME_SLOT_1, 512, sync_cycle_unused);
         join
 
-        check_frame_not_all_zero(0);
-        check_frame_not_all_zero(1);
-        compare_frames_exact(0, 1, "fixed mixed vector should be deterministic across repeated runs");
+        check_frame_not_all_zero(FRAME_SLOT_0);
+        check_frame_not_all_zero(FRAME_SLOT_1);
+        compare_frames_exact(FRAME_SLOT_0, FRAME_SLOT_1,
+            "fixed mixed vector should be deterministic across repeated runs");
         finish_case();
     end
 endtask
 
 task automatic run_tc_006_pause_resume;
+    integer sync_cycle_unused;
     begin
-        start_case(6, "TC-IFFT-006 i_ce pause and resume");
+        start_case(TC_IFFT_006);
 
         apply_reset_cycles(12);
         load_mix_fixed_vector_a();
         fork
             drive_stim_frame(-1, 0, 256);
-            capture_dut_frame(0, 512);
+            capture_dut_frame(FRAME_SLOT_0, 512, sync_cycle_unused);
         join
 
         apply_reset_cycles(12);
         load_mix_fixed_vector_a();
         fork
             drive_stim_frame(20, 7, 256);
-            capture_dut_frame(1, 512);
+            capture_dut_frame(FRAME_SLOT_1, 512, sync_cycle_unused);
         join
 
-        compare_frames_exact(0, 1, "pause/resume run should match continuous baseline frame");
+        compare_frames_exact(FRAME_SLOT_0, FRAME_SLOT_1,
+            "pause/resume run should match continuous baseline frame");
         finish_case();
     end
 endtask
 
 task automatic run_tc_007;
+    integer sync_cycle_unused;
     begin
-        start_case(7, "TC-IFFT-007 continuous two frame streaming");
+        start_case(TC_IFFT_007);
 
         apply_reset_cycles(12);
         load_mix_fixed_vector_a();
         fork
             drive_stim_frame(-1, 0, 256);
-            capture_dut_frame(0, 512);
+            capture_dut_frame(FRAME_SLOT_0, 512, sync_cycle_unused);
         join
 
         apply_reset_cycles(12);
         load_mix_fixed_vector_b();
         fork
             drive_stim_frame(-1, 0, 256);
-            capture_dut_frame(1, 512);
+            capture_dut_frame(FRAME_SLOT_1, 512, sync_cycle_unused);
         join
 
         apply_reset_cycles(12);
@@ -782,13 +851,15 @@ task automatic run_tc_007;
         fork
             drive_two_frames_back_to_back(384);
             begin
-                capture_dut_frame(2, 512);
-                capture_dut_frame(3, 512);
+                capture_dut_frame(FRAME_SLOT_2, 512, sync_cycle_unused);
+                capture_dut_frame(FRAME_SLOT_3, 512, sync_cycle_unused);
             end
         join
 
-        compare_frames_exact(0, 2, "first frame in back-to-back stream must match standalone baseline");
-        compare_frames_exact(1, 3, "second frame in back-to-back stream must match standalone baseline");
+        compare_frames_exact(FRAME_SLOT_0, FRAME_SLOT_2,
+            "first frame in back-to-back stream must match standalone baseline");
+        compare_frames_exact(FRAME_SLOT_1, FRAME_SLOT_3,
+            "second frame in back-to-back stream must match standalone baseline");
         finish_case();
     end
 endtask
@@ -799,7 +870,7 @@ task automatic run_tc_008_openwifi_compare;
     integer dut_sync_cycle_b;
     integer ref_sync_cycle_b;
     begin
-        start_case(8, "TC-IFFT-008 openwifi compare");
+        start_case(TC_IFFT_008);
 
         dut_sync_cycle_a = -1;
         ref_sync_cycle_a = -1;
@@ -811,11 +882,11 @@ task automatic run_tc_008_openwifi_compare;
 
         fork
             drive_stim_frame(-1, 0, 256);
-            capture_dut_frame_with_sync(0, 512, dut_sync_cycle_a);
-            capture_ref_frame_with_sync(1, 512, ref_sync_cycle_a);
+            capture_dut_frame(FRAME_SLOT_0, 512, dut_sync_cycle_a);
+            capture_ref_frame(FRAME_SLOT_1, 512, ref_sync_cycle_a);
         join
 
-        compare_frames_lsb_tolerance(0, 1, 1,
+        compare_frames_lsb_tolerance(FRAME_SLOT_0, FRAME_SLOT_1, 1,
             "openwifi compare vector_a exceeded 1 LSB tolerance");
         $display("INFO: testcase=%0d dut_sync_cycle_a=%0d ref_sync_cycle_a=%0d",
             current_case_id, dut_sync_cycle_a, ref_sync_cycle_a);
@@ -825,11 +896,11 @@ task automatic run_tc_008_openwifi_compare;
 
         fork
             drive_stim_frame(-1, 0, 256);
-            capture_dut_frame_with_sync(2, 512, dut_sync_cycle_b);
-            capture_ref_frame_with_sync(3, 512, ref_sync_cycle_b);
+            capture_dut_frame(FRAME_SLOT_2, 512, dut_sync_cycle_b);
+            capture_ref_frame(FRAME_SLOT_3, 512, ref_sync_cycle_b);
         join
 
-        compare_frames_lsb_tolerance(2, 3, 1,
+        compare_frames_lsb_tolerance(FRAME_SLOT_2, FRAME_SLOT_3, 1,
             "openwifi compare vector_b exceeded 1 LSB tolerance");
         $display("INFO: testcase=%0d dut_sync_cycle_b=%0d ref_sync_cycle_b=%0d",
             current_case_id, dut_sync_cycle_b, ref_sync_cycle_b);
@@ -851,14 +922,14 @@ task automatic run_selected_cases;
                 run_tc_007();
                 run_tc_008_openwifi_compare();
             end
-            1: run_tc_001_reset_idle();
-            2: run_tc_002_all_zero_input();
-            3: run_tc_003_single_tone_input();
-            4: run_tc_004_conj_sym_input();
-            5: run_tc_005_fixed_mix_repeatability();
-            6: run_tc_006_pause_resume();
-            7: run_tc_007();
-            8: run_tc_008_openwifi_compare();
+            TC_IFFT_001: run_tc_001_reset_idle();
+            TC_IFFT_002: run_tc_002_all_zero_input();
+            TC_IFFT_003: run_tc_003_single_tone_input();
+            TC_IFFT_004: run_tc_004_conj_sym_input();
+            TC_IFFT_005: run_tc_005_fixed_mix_repeatability();
+            TC_IFFT_006: run_tc_006_pause_resume();
+            TC_IFFT_007: run_tc_007();
+            TC_IFFT_008: run_tc_008_openwifi_compare();
             default: begin
                 $display("ERROR: unsupported TESTCASE=%0d", TESTCASE);
                 failed_case_count = failed_case_count + 1;
@@ -874,8 +945,11 @@ task automatic print_summary;
     end
 endtask
 
+////////////////////////////////////////////////////////////////////////////////////
+// Global monitor only enforces phase-dependent invariants.
+// Sampling is delayed by #1 so outputs are checked after DUT nonblocking updates settle.
+////////////////////////////////////////////////////////////////////////////////////
 always #5 i_clk = ~i_clk;
-
 always @(posedge i_clk) begin
     cycle_count = cycle_count + 1;
     #1;
