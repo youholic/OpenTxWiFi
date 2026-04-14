@@ -46,7 +46,7 @@ reg  [2:0] FSM3_next_state;
 always @(posedge clk) begin
     if(arest) begin
         FSM3_curr_state <= IDLE;
-    end else begin
+    end else if(tx_iq_iready) begin 
         FSM3_curr_state <= FSM3_next_state;
     end
 end
@@ -55,23 +55,23 @@ always @(*) begin
     FSM3_next_state = FSM3_curr_state;
     case (FSM3_curr_state)
         IDLE:begin
-            if(phy_tx_start && tx_iq_iready) FSM3_next_state = L_STF;
+            if(phy_tx_start) FSM3_next_state = L_STF;
             else             FSM3_next_state = IDLE;
         end
         L_STF:begin
-            if(tx_iq_cnt == 159 && tx_iq_iready) FSM3_next_state = L_LTF;
+            if(tx_iq_cnt == 159) FSM3_next_state = L_LTF;
             else             FSM3_next_state = L_STF;
         end
         L_LTF:begin
-            if(tx_iq_cnt == 159 && tx_iq_iready) FSM3_next_state = CP_DATA;
+            if(tx_iq_cnt == 159) FSM3_next_state = CP_DATA;
             else             FSM3_next_state = L_LTF;
         end
         CP_DATA:begin
-            if(tx_iq_cnt [3:0] == 15 && tx_iq_iready && cp_ovalid) FSM3_next_state = PKT_DATA;
+            if(tx_iq_cnt [3:0] == 15 && cp_ovalid) FSM3_next_state = PKT_DATA;
             else             FSM3_next_state = CP_DATA;
         end
         PKT_DATA:begin
-            if(tx_iq_cnt [5:0] == 63 && tx_iq_iready && pkt_ovalid) begin
+            if(tx_iq_cnt [5:0] == 63 && pkt_ovalid) begin
                 if(pkt_olast) begin
                     FSM3_next_state = IDLE;
                 end else begin

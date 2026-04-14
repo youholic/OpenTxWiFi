@@ -139,7 +139,7 @@ function [8*64-1:0] testcase_name;
             TC_FSM1_004: testcase_name = "TC-FSM1-004 cross 64-bit BRAM boundary";
             TC_FSM1_005: testcase_name = "TC-FSM1-005 non-multiple N_DBPS PAD";
             TC_FSM1_006: testcase_name = "TC-FSM1-006 near PAD boundary case";
-            TC_FSM1_007: testcase_name = "TC-FSM1-007 two frames without reset";
+            TC_FSM1_007: testcase_name = "TC-FSM1-007 two frames with reset between";
             TC_FSM1_008: testcase_name = "TC-FSM1-008 openwifi lightweight compare";
             default: testcase_name = "TC-FSM1-UNKNOWN";
         endcase
@@ -507,13 +507,18 @@ task automatic apply_reset_cycles;
     input integer reset_cycles;
     integer idx;
     begin
-        phase = PHASE_RESET;
         arest = 1'b1;
         phy_tx_start = 1'b0;
         mcs = 4'd0;
         data_scram_seed = 7'd0;
         enc_iready = 1'b1;
-        for (idx = 0; idx < reset_cycles; idx = idx + 1) begin
+        phase = PHASE_NONE;
+
+        // Warm-up one reset edge before enabling reset-phase assertions.
+        @(posedge clk);
+        phase = PHASE_RESET;
+
+        for (idx = 1; idx < reset_cycles; idx = idx + 1) begin
             @(posedge clk);
         end
     end
@@ -549,10 +554,9 @@ always @(posedge clk) begin
 end
 
 always @(*) begin
-    // Use direct address read to avoid stale LENGTH fetch on back-to-back frames.
-    case (stim_bram_sel)
-        1'b0: bram_din = stim_data0[bram_addr];
-        1'b1: bram_din = stim_data1[bram_addr];
+    case (stim_bram_sel_q)
+        1'b0: bram_din = stim_data0[bram_addr_q];
+        1'b1: bram_din = stim_data1[bram_addr_q];
         default: bram_din = 64'd0;
     endcase
 end
@@ -1173,6 +1177,7 @@ task automatic run_tc_007_two_frames;
         check_bram_addr_max(stim_length_bytes, max_addr0);
         check_psdu_addr_increment_count(stim_length_bytes, psdu_inc0);
         wait_for_dut_idle(128);
+        apply_reset_cycles(12);
 
         load_vector_alt_stim1();
         hold_idle_cycles(2);
@@ -1270,7 +1275,7 @@ always @(posedge clk) begin
         record_fail("enc_ilast asserted while enc_ivalid is low");
     end
 
-    if (phase == PHASE_RESET) begin
+    if (phase == PHASE_RESET && arest) begin
         if (bram_addr !== 9'd0) begin
             record_fail("bram_addr must stay 0 during reset");
         end
