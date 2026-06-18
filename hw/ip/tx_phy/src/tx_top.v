@@ -18,6 +18,7 @@ module tx_top (
     output wire        phy_tx_done,
 
     input  wire [3:0]  mcs,
+    input  wire [11:0] psdu_len,
     input  wire [6:0]  data_scram_seed,
     input  wire [63:0] bram_din,
     output wire [8:0]  bram_addr,
@@ -57,16 +58,65 @@ wire [7:0] pkt_space;
 wire [5:0] cp_space;
 
 wire arest;
+wire phy_tx_start_int;
+wire phy_tx_start_req;
+wire phy_tx_start_accept;
+wire [3:0] mcs_cfg;
+wire [11:0] psdu_len_cfg;
+wire [6:0] data_scram_seed_cfg;
+
+reg phy_tx_start_d;
+reg phy_tx_busy;
+reg phy_tx_pending;
+reg [3:0] mcs_reg;
+reg [11:0] psdu_len_reg;
+reg [6:0] data_scram_seed_reg;
+
 assign arest = phy_tx_arest | phy_tx_done;
+assign phy_tx_start_req = phy_tx_start & ~phy_tx_start_d;
+assign phy_tx_start_accept = phy_tx_pending & enc_iready & tx_iq_iready;
+assign phy_tx_start_int = phy_tx_start_accept;
+assign mcs_cfg = mcs_reg;
+assign psdu_len_cfg = psdu_len_reg;
+assign data_scram_seed_cfg = data_scram_seed_reg;
+
+// Accept one external start request, freeze the frame descriptor, then hold it
+// pending until both FSM1 and FSM3 can consume the same internal start event.
+always @(posedge clk) begin
+    if (phy_tx_arest) begin
+        phy_tx_start_d      <= 1'b0;
+        phy_tx_busy         <= 1'b0;
+        phy_tx_pending      <= 1'b0;
+        mcs_reg             <= 4'd0;
+        psdu_len_reg        <= 12'd0;
+        data_scram_seed_reg <= 7'd0;
+    end else begin
+        phy_tx_start_d <= phy_tx_start;
+
+        if (phy_tx_done) begin
+            phy_tx_busy    <= 1'b0;
+            phy_tx_pending <= 1'b0;
+        end else if (phy_tx_start_accept) begin
+            phy_tx_busy    <= 1'b1;
+            phy_tx_pending <= 1'b0;
+        end else if (~phy_tx_busy && ~phy_tx_pending && phy_tx_start_req) begin
+            phy_tx_pending      <= 1'b1;
+            mcs_reg             <= mcs;
+            psdu_len_reg        <= psdu_len;
+            data_scram_seed_reg <= data_scram_seed;
+        end
+    end
+end
 
 //fsm1
 tx_fsm1_bb_gen fsm1(
     .clk(clk),
     .arest(arest),
 
-    .phy_tx_start(phy_tx_start),
-    .mcs(mcs),
-    .data_scram_seed(data_scram_seed),
+    .phy_tx_start(phy_tx_start_int),
+    .mcs(mcs_cfg),
+    .psdu_len(psdu_len_cfg),
+    .data_scram_seed(data_scram_seed_cfg),
     .bram_din(bram_din),
     .bram_addr(bram_addr),
 
@@ -81,7 +131,7 @@ tx_fsm2_mod_ifft fsm2(
     .clk(clk),
     .arest(arest),
 
-    .mcs(mcs),
+    .mcs(mcs_cfg),
 
     .enc_oready(enc_oready),
     .enc_ovalid(enc_ovalid),
@@ -103,7 +153,7 @@ tx_fsm2_mod_ifft fsm2(
 tx_fsm3_rf_out fsm3(
     .clk(clk),
     .arest(arest),
-    .phy_tx_start(phy_tx_start),
+    .phy_tx_start(phy_tx_start_int),
     .phy_tx_done(phy_tx_done),
 
     .cp_ovalid(cp_ovalid),

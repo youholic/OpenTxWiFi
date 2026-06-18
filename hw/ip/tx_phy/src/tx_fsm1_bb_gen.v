@@ -19,6 +19,7 @@ module tx_fsm1_bb_gen (
 
     input  wire        phy_tx_start,
     input  wire [3:0]  mcs,
+    input  wire [11:0] psdu_len,
     input  wire [6:0]  data_scram_seed,
     input  wire [63:0] bram_din,
     output reg  [8:0]  bram_addr,
@@ -42,7 +43,7 @@ localparam PAD        = 6;
 
 reg  [2:0] FSM1_curr_state;
 reg  [2:0] FSM1_next_state;
-reg  [7:0] N_DBPS; // Number of data bits per OFDM symbol
+reg  [7:0] N_DBPS;
 always @(*) begin
     case(mcs)
         4'b1011: begin  N_DBPS = 24;  end  //  6 Mbps
@@ -90,7 +91,7 @@ always @(*) begin
             else            FSM1_next_state = PSDU_CRC;
         end
         TAIL: begin
-            if (psdu_bit_cnt == PSDU_BIT_LEN + 5) FSM1_next_state = PAD;
+            if (tail_bit_cnt == 3'd5) FSM1_next_state = PAD;
             else            FSM1_next_state = TAIL;
         end
         PAD: begin
@@ -105,21 +106,23 @@ end
 reg  [4:0]  plcp_bit_cnt;
 reg  [3:0]  service_bit_cnt;
 reg  [4:0]  crc_bit_cnt;
-reg  [11:0] psdu_bit_cnt;
+reg  [2:0]  tail_bit_cnt;
+reg  [14:0] psdu_bit_cnt;
 reg  [7:0]  dbps_bit_cnt;
 // FSM1 frame length registers
-reg  [14:0] PSDU_BIT_LEN;   // PSDU total bit length
-reg         last_bit;        // Last bit latch (boundary buffer)
+reg         last_bit;       // Last bit latch (boundary buffer)
+wire [23:0] l_sig_data = {6'b0,parity,psdu_len,1'b0,mcs};
+wire [14:0] PSDU_BIT_LEN = {psdu_len, 3'd0};   // PSDU total bit length
+wire parity = ^{mcs,psdu_len};
 
 always @(posedge clk) begin
     if (arest) begin
         bram_addr <= 0;
-        PSDU_BIT_LEN <= 0;
-
         plcp_bit_cnt <= 5'd0;
         service_bit_cnt <= 4'd0;
         crc_bit_cnt  <= 5'b0;
-        psdu_bit_cnt <= 12'd0;
+        tail_bit_cnt <= 3'b0;
+        psdu_bit_cnt <= 15'd0;
         dbps_bit_cnt <= 8'd0;
     end
     else if(enc_iready) begin
@@ -128,19 +131,14 @@ always @(posedge clk) begin
                 if (phy_tx_start) begin
                     plcp_bit_cnt    <= 5'd0;
                     service_bit_cnt <= 4'd0;
-                    crc_bit_cnt     <= 5'd0; 
-                    psdu_bit_cnt    <= 12'd0;
-                    bram_addr       <= 0;
+                    crc_bit_cnt     <= 5'd0;
+                    tail_bit_cnt    <= 3'b0;
+                    psdu_bit_cnt    <= 15'd0;
+                    bram_addr       <= 9'd0;
                 end
             end
             L_SIG: begin
                 plcp_bit_cnt <= plcp_bit_cnt + 1'b1;
-                if(plcp_bit_cnt == 0) begin
-                    PSDU_BIT_LEN <= {bram_din[16:5], 3'd0};
-                end 
-                else if(plcp_bit_cnt == 22) begin
-                    bram_addr <= 1;
-                end
             end
             SERVICE: begin
                 service_bit_cnt <= service_bit_cnt + 1'b1;
@@ -157,15 +155,16 @@ always @(posedge clk) begin
                 crc_bit_cnt  <= crc_bit_cnt + 1'b1;
             end
             TAIL: begin
-                psdu_bit_cnt <= psdu_bit_cnt + 1'b1;
+                tail_bit_cnt <= tail_bit_cnt + 1'b1;
             end
             PAD: begin
             end
             default: begin
                 plcp_bit_cnt <= 5'd0;
                 service_bit_cnt <= 4'd0;
-                psdu_bit_cnt <= 12'd0;
+                psdu_bit_cnt <= 15'd0;
                 crc_bit_cnt  <= 5'd0;
+                tail_bit_cnt <= 3'd0;
             end
         endcase
 
@@ -202,6 +201,7 @@ crc32_serial fcs_inst(
 reg scram_in;
 wire scram_en;
 wire scram_data;
+wire scram_arest = arest | (FSM1_curr_state == IDLE && phy_tx_start);
 
 assign scram_en = (FSM1_curr_state >= SERVICE) && (FSM1_curr_state <= PAD) && (FSM1_curr_state != TAIL) && enc_iready;
 always @(*) begin
@@ -214,7 +214,7 @@ end
 
 scram_serial scram_inst(
     .clk(clk),
-    .arest(arest),
+    .arest(scram_arest),
     .enable(scram_en),
     .scram_in(scram_in),
     .init_scram_state(data_scram_seed),
@@ -230,9 +230,9 @@ wire enc_in;
 wire enc_rst;
 wire [1:0] enc_data;
 
-assign enc_rst = arest | (FSM1_curr_state == IDLE) | (plcp_bit_cnt == 23);
+assign enc_rst = arest | (FSM1_curr_state == IDLE) | ((plcp_bit_cnt == 23) && enc_iready);
 assign enc_en  = (FSM1_curr_state >= L_SIG) && (FSM1_curr_state <= PAD) && enc_iready;
-assign enc_in  = (FSM1_curr_state == L_SIG) ? bram_din[plcp_bit_cnt] : scram_data;
+assign enc_in  = (FSM1_curr_state == L_SIG) ? l_sig_data[plcp_bit_cnt] : ((FSM1_curr_state == TAIL) ? 1'b0 : scram_data);
 encode encode_inst(
     .clk(clk),
     .arest(enc_rst),
